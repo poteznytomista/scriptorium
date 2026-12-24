@@ -1,0 +1,19 @@
+{
+  "name": "Scriptorium — PDF library",
+  "short_name": "Scriptorium",
+  "description": "A 3D bookshelf and reader for your own PDFs, with highlighter and pen. Works offline; files never leave the device.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#e6e3db",
+  "theme_color": "#e6e3db",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    { "action": "./", "accept": { "application/pdf": [".pdf"] } }
+  ]
+}

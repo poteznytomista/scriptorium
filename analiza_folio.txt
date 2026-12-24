@@ -1,0 +1,443 @@
+RAPORT ANALITYCZNY: FOLIO
+=========================
+
+Adres badanej aplikacji:
+https://proclus381.github.io/folio/
+
+Repozytorium:
+https://github.com/proclus381/folio
+
+Wersja kodu sprawdzona w repozytorium:
+main, commit c6ba05a3a84eb1916a14ff8afb8fbbe5b1374400 z 2026-12-23.
+
+Cel raportu
+-----------
+Folio to lokalna biblioteka PDF-ów z półką i czytnikiem przedstawionymi jako trójwymiarowe książki. Najważniejszą cechą nie jest sam pasek narzędzi do PDF, tylko powiązanie pliku z fizycznym modelem książki: rozmiar i grubość zależą od stron, zewnętrzna okładka może pokazywać pierwszą stronę PDF, kartki mają własną fakturę, a przewracanie jest animowane jak ruch liścia papieru.
+
+Analiza łączy oględziny działającej strony, próbę interakcji w Firefoksie oraz analizę źródeł z repozytorium. Na stronie wykonano próbę w Firefox 160 z pustą biblioteką, a następnie z lokalnym, sześciostronicowym PDF-em utworzonym na potrzeby sprawdzenia. Zweryfikowano dodanie pliku, otwarcie książki, przewrócenie strony do przodu i do tyłu, skok na numer strony, utworzenie zakładki, wyszukiwanie tekstu i przełączanie układu po zmianie proporcji okna. Sprawdzono też obecność i zawartość paneli ustawień, półki, wyglądu książki i oświetlenia. Przegląd kodu pozwolił opisać pozostałe ścieżki, których nie dało się rzetelnie przejść na jednym przykładowym dokumencie, takie jak import całego folderu, import kopii zapasowej, różne typy światła i wszystkie narzędzia rysowania.
+
+Pliki index.html, js/main.js oraz sw.js pobrane bezpośrednio z działającej strony miały identyczne sumy SHA-256 jak odpowiedniki w aktualnym repozytorium. To potwierdza zgodność głównego HTML-u, bootstrapu aplikacji i service workera między wdrożeniem a źródłami na commitcie wskazanym powyżej. Repozytorium nie ma osobnego README; zachowanie jest opisane przede wszystkim komentarzami i podziałem modułów JavaScript.
+
+
+1. Pierwsze uruchomienie i wygląd strony
+----------------------------------------
+
+Po pierwszym uruchomieniu, gdy biblioteka jest pusta, ekran pokazuje jasne, niemal puste pomieszczenie i dwa główne wejścia do importu: duży przycisk z plusem na środku oraz przycisk „Add a folder” pod nim. W nagłówku są ikony „All books”, wyszukiwania, układania półki, informacji o aktualnej książce, światła, dodawania PDF-ów i ustawień. Część przycisków związanych z książkami jest nieaktywna, dopóki nie zostanie dodany pierwszy dokument. W pustym stanie wyszukiwanie, lista książek, szczegóły i układanie są wyłączone.
+
+Po dodaniu PDF-u w widoku półki pojawia się wybrana książka stojąca przodem do użytkownika. Na oglądanym ekranie tytuł książki był pokazany dużym krojem szeryfowym nad książką, a sam model miał widoczną teksturę okładki, grzbiet i cień na półce. Pozostałe książki w bibliotece stoją zwykle grzbietem do przodu; wybrana książka odwraca się okładką do użytkownika. To nie jest statyczna galeria obrazów: książki i półka są rysowane na canvasie WebGL przez Three.js.
+
+Po wejściu do czytnika książka jest animowana z półki na środek ekranu, otwiera okładkę, a elementy interfejsu przechodzą na pasek u góry i niewielki pasek narzędzi pod książką. W widoku książki tło, cień, faktura kartek, grzbiet i zewnętrzna okładka są częścią tej samej sceny 3D. PDF jest dopasowany do kartki, nie rozciągany niezależnie od proporcji. Jeżeli strona PDF ma inny kształt niż typowa strona dokumentu, wolny pas wypełnia kolor pobrany z papieru dokumentu.
+
+Interfejs działa w dwóch głównych trybach: półki oraz czytania. Przyciski z klasą shelf są widoczne na półce, a elementy reader tylko przy otwartej książce. Nazwa książki w górnym pasku otwiera jej zawartość i notatki; nazwa półki w trybie regału prowadzi do ustawień tej półki. W czytniku pasek i narzędzia znikają po chwili bezczynności, aby zostawić samą książkę. Tapnięcie środka strony, dotknięcie górnego lub dolnego brzegu ekranu, ruch myszy przy krawędzi albo naciśnięcie klawisza przywraca pasek. Gdy użytkownik pisze narzędziem, pasek ustępuje miejsca stronie, a mała ikona narzędzia pozostaje przy dole ekranu; tapnięcie jej przywraca pasek.
+
+
+2. Dodawanie PDF-ów, folderów i danych biblioteki
+--------------------------------------------------
+
+Dodawanie pojedynczych lub wielu PDF-ów:
+
+- Przycisk plus otwiera menu z pozycjami „PDFs” i „A folder, as a shelf”.
+- W pustej bibliotece przycisk centralny uruchamia wybór PDF-ów, a osobny przycisk poniżej pozwala wybrać folder.
+- Ukryte pole wyboru PDF-ów przyjmuje wiele plików. Pliki można także przeciągnąć na stronę.
+- Import odbywa się po jednym dokumencie naraz, aby ograniczyć jednoczesne zużycie pamięci. Podczas pracy widoczny jest toast z nazwą bieżącego pliku i paskiem postępu.
+- Po zakończeniu użytkownik dostaje podsumowanie liczby dodanych, pominiętych i nieczytelnych plików. Pliki niebędące PDF-ami są pomijane. Uszkodzone lub nieobsługiwane pliki trafiają do podsumowania błędów.
+- Powtórne dodanie tego samego dokumentu jest rozpoznawane przez fingerprint PDF-a połączony z rozmiarem pliku. Zduplikowany plik nie tworzy drugiej książki. W wybranych ścieżkach importu znany dokument może zostać przypisany do półki, jeśli wcześniej nie stał na żadnej.
+- Pliki ZIP dodane przez obsługiwany przepływ są traktowane jako kopie zapasowe Folio i przekazywane do funkcji przywracania.
+
+Odczyt metadanych i przygotowanie książki:
+
+- PDF.js otwiera dokument w przeglądarce i odczytuje tytuł, autora, liczbę stron oraz ich proporcje. Tytuł i autor pochodzą najpierw z metadanych PDF. Jeśli ich nie ma albo wyglądają jak techniczna nazwa eksportu, aplikacja bierze je z nazwy pliku.
+- Kształt książki wynika z mediany proporcji kilku stron rozłożonych w dokumencie, zamiast wyłącznie z pierwszej strony. To ogranicza wpływ odmiennie przyciętej okładki lub strony tytułowej.
+- Pierwsza strona jest renderowana do obrazu okładki. Folio analizuje jej kolor i kontrast, a następnie wybiera początkowy kolor oprawy i wygląd książki.
+- Aplikacja odczytuje z PDF spis treści i zapisuje go do 400 pozycji. Jeśli dokument go nie ma, panel spisu treści nie ma czego pokazać.
+- Rozpoznanie okładki ustala, czy pierwsza strona ma być okładką zewnętrzną. W takim przypadku jej treść może nie powtórzyć się na wewnętrznych kartkach. Folio rozróżnia między innymi układ, w którym strony zaczynają się od PDF-owej strony 2, i układ skanu, w którym kartki wewnętrzne zaczynają się od strony 3. Jeśli okładka ma być stemplem, pierwsza strona pozostaje zwykłą stroną wewnętrzną.
+- Po dodaniu książki aplikacja może w tle odczytać kolor papieru i margines przy grzbiecie z kilku pierwszych stron. Pomaga to dopasować grubość grzbietu oraz uniknąć podwójnego żółknięcia papieru w skanach.
+
+Dodawanie folderów:
+
+- Folder główny staje się półką użytkownika. Podfoldery stają się sekcjami tej półki. Głęboko zagnieżdżone foldery są zapisywane jako ścieżka sekcji z separatorami.
+- Kilka przeciągniętych folderów może utworzyć kilka półek. Jeśli przeglądarka udostępnia tylko listę plików bez ścieżek, Folio tworzy jedną półkę awaryjną.
+- Ukryte katalogi, katalog __MACOSX i pliki towarzyszące zaczynające się od „._” są ignorowane.
+- Folder o nazwie istniejącej półki dopisuje nowe książki do tej półki. Książki dodane do półek automatycznie przełączają grupowanie na „My shelves”.
+- Jeżeli folder zawiera pliki luźno obok podfolderów, luźne pliki są obsługiwane osobnym przepływem zwykłego importu PDF.
+
+Przeciąganie pliku lub folderu na stronę pokazuje duży obszar z plusem. Przeglądarka, która udostępnia strukturę katalogów przez API WebKit, może odtworzyć podfoldery jako sekcje. W przeciwnym razie pozostaje import samej listy plików.
+
+Przechowywanie i usuwanie:
+
+- Dane są przechowywane lokalnie w IndexedDB przeglądarki. Baza „folio-library” ma osobne zbiory na metadane książek, oryginalne PDF-y, miniatury okładek i ślady rysowania.
+- Preferencje interfejsu, półki, światła, papieru, narzędzi i układu są w localStorage. Aplikacja nie wysyła PDF-ów do własnego serwera; renderowanie i notatki odbywają się na urządzeniu.
+- Przeczytane miejsce jest zapisywane automatycznie po zmianie rozkładówki. Zmiany w notatkach i aktualizacje strony są zapisywane również przy ukrywaniu karty lub odchodzeniu od strony.
+- Usunięcie książki wymaga potwierdzenia. Usuwa PDF, miniaturę, metadane, zakładki i wszystkie notatki tej książki. W trybie zaznaczania można usunąć wiele książek naraz.
+- Panel Settings wyświetla szacowane użycie i limit pamięci przeglądarki oraz informację, czy przeglądarka oznaczyła dane jako trwałe. Aplikacja prosi o utrwalenie przechowywania; przy braku gwarancji sugeruje dodanie Folio do ekranu głównego.
+
+
+3. Półka, grupowanie, sortowanie i własny regał
+-----------------------------------------------
+
+Na półce aktualnie wybrany wolumin stoi okładką do przodu. Pozostałe są widoczne z grzbietów. Kliknięcie grzbietu najpierw sprowadza książkę do przodu; kliknięcie już wybranej, skierowanej do użytkownika książki otwiera czytnik. Książka z innego rzędu własnego regału najpierw przełącza widok na tamtą półkę.
+
+Nawigacja po książkach:
+
+- Strzałka w lewo i w prawo przechodzą między sąsiednimi książkami.
+- Poziomy gest przeciągnięcia przesuwa widok półki; puszczenie z rozpędem może przenieść wybrane miejsce o dodatkowy wolumin.
+- Rolka myszy/trackpada przesuwa książki. Na półkach należących do widoku „My shelves” pionowy scroll zmienia rząd półek.
+- W widoku „My shelves” można przeciągnąć ekran w pionie, aby przejść między półkami.
+- Przytrzymanie książki przez około 430 ms podnosi ją nad półkę. Przeciągnięcie w bok ustawia ją w innym miejscu. Zmiana kolejności przełącza sortowanie na „My order”, zachowując aktualnie widoczną kolejność jako punkt wyjścia.
+- Na własnej półce przeciągnięcie książki przez początek lub koniec sekcji przenosi ją do innej sekcji. Przytrzymana książka przewieziona do lewego lub prawego brzegu przewija zawartość bieżącego rzędu, aby można było dotrzeć do dalszych książek.
+- Kliknięcie mosiężnej tabliczki półki otwiera jej ustawienia. Tabliczki sekcji na desce opisują podział wewnątrz danego rzędu.
+
+Grupowanie półki ma pięć opcji:
+
+1. None — cała biblioteka w jednym rzędzie bez sekcji.
+2. Author — podział po nazwiskach autorów; autorzy jedno-książkowi trafiają do sekcji oznaczonej literą nazwiska.
+3. Letter — podział alfabetyczny według pierwszej litery tytułu.
+4. Status — „Reading now”, „Not started” i „Finished”, obliczane z zapisanego postępu.
+5. My shelves — własne półki ustawione pionowo w regale; książki bez przypisania trafiają do rzędu „Not on a shelf”.
+
+Sortowanie wewnątrz sekcji/półek ma dziewięć opcji:
+
+- Added — kolejność dodania (domyślna).
+- Recently read — ostatnio otwierane książki.
+- Title — tytuł z pominięciem wybranych rodzajników na początku.
+- Author — autor, a potem tytuł.
+- Colour — kolor oprawy.
+- Size — kształt/wysokość i grubość książek.
+- Progress — stan i postęp czytania.
+- Most marked — liczba stron z notatkami i zakładkami.
+- My order — ręczna kolejność.
+
+Powtórne kliknięcie aktywnego sortowania odwraca jego kierunek. Własne półki można tworzyć i przesuwać w górę lub w dół na liście opcji grupowania. Można je nazwać, zmienić nazwę, usunąć oraz przypisywać do nich książki. Usunięcie półki nie usuwa jej książek; usuwa tylko przypisanie. Każda książka należy w danym momencie do najwyżej jednej półki. Sekcja jest opcjonalna i należy do półki.
+
+Widok grupowania jest zapisywany w localStorage. Ręczne przenoszenie książek i kolejność własnych półek także są zachowywane po ponownym uruchomieniu.
+
+
+4. Model książki, okładka i oprawa
+---------------------------------
+
+Książka jest zbudowana z grzbietu, dwóch okładek, bloku kartek, faktury oprawy i nadruku. Grubość jest obliczana z liczby stron, proporcji strony oraz rodzaju papieru. Pierwsza strona PDF może zostać pokazana jako ilustracja przedniej okładki albo zastąpiona stemplem z tytułem i autorem.
+
+W panelu konkretnej książki, w karcie „The book itself”, można zmienić:
+
+- Kolor materiału — jedna z 16 przygotowanych barw, m.in. czerwień, burgund, granat, zieleń, ochra, len, szary i czarny.
+- Typ oprawy — Cloth albo Leather.
+- Czy pierwsza strona PDF stanowi obraz okładki, czy okładka ma być stemplowana.
+- Sposób składu grzbietu: Lettering, Label lub Compartments. To trzy sposoby rozmieszczenia tytułu i zdobień na grzbiecie.
+- Papier tej książki, niezależnie od domyślnego papieru biblioteki. Przycisk „Like the others” usuwa indywidualne nadpisanie.
+- Tytuł i autora. Zmiana odświeża tytuł na półce i wygląd okładki/grzbietu.
+- Przypisanie do własnej półki oraz nazwę sekcji.
+
+Przycisk „All books” przy typie oprawy przenosi wybraną oprawę na wszystkie istniejące książki. Ustawienie typu oprawy dla nowych książek działa niezależnie w Settings. Przy zmianie ciemnego materiału aplikacja dobiera kontrastowy kolor nadruku; przy jasnym materiale inaczej dobiera barwę folii.
+
+W trybie grupowania własnymi półkami przeciągnięcie książki może również zmienić jej sekcję. W innych typach grupowania książka pozostaje w swojej sekcji, choć można ją ręcznie przestawiać w kolejności.
+
+
+5. Wyświetlanie stron PDF i ustawienia widoku
+---------------------------------------------
+
+Folio używa PDF.js do odczytu i renderowania stron. Nie udostępnia osobnego klasycznego panelu z przełącznikiem „pojedyncza strona / dwie strony”. Układ dobiera automatycznie na podstawie proporcji ekranu i tego, czy pojedynczą kartkę można pokazać wyraźnie większą niż rozkładówkę:
+
+- Na szerokim ekranie zwykle widać dwie strony obok siebie.
+- Na ekranie wysokim, trzymanym pionowo, jeśli strona mieści się w co najmniej około 1,3-krotnym powiększeniu, czytnik przechodzi do oglądania pojedynczej strony. Powiększenie bazowe jest ograniczone do 4×.
+- W trybie pojedynczej strony użytkownik może gestem szczypania oddalić się do widoku obu stron, a następnie znów przejść do jednej. Numer strony i strona widoczna zależą od tego, czy oglądana jest lewa czy prawa strona rozkładówki.
+- Podczas przewracania w trybie jednej strony widok może podążać za kartką, tak aby nowa strona pozostała na środku.
+- W pierwszej rozkładówce może być pusta lewa strona lub jedna widoczna strona, jeżeli PDF-owa okładka została wyjęta z wnętrza książki.
+
+Rzeczywiste sprawdzenie na stronie potwierdziło oba tryby: przy szerokości 1440 pikseli `solo` było wyłączone i pasek stron pokazywał jedną stronę na prawej kartce, a następne przewrócenie odsłoniło strony 3–4. Przy oknie 600 × 900 pikseli czytnik wyliczył układ pojedynczej strony (`solo` włączone); pasek strzałek wąskiego widoku nie jest potrzebny, bo strony zmienia się gestem lub przez selektor strony.
+
+Pasek czytnika:
+
+- Lewy i prawy przycisk przewracają poprzednią/następną stronę lub przechodzą na sąsiednią stronę tej samej rozkładówki w widoku pojedynczym.
+- Środkowy przycisk pokazuje numer strony albo zakres, np. „3–4”, i otwiera selektor „Go to a page”.
+- Selektor ma suwak stron, pole numeru i pole „Printed on this page”. Pole numeru akceptuje nazwę strony. Pole wydrukowanej numeracji pozwala wpisać numer rzeczywiście widoczny na papierze; następne strony są numerowane od tego miejsca. Wyczyszczenie informacji przywraca wcześniejszą numerację. Znaczniki zakładek są zaznaczone na suwaku.
+- Jeżeli PDF zawiera etykiety stron lub Folio potrafi odczytać drukowane numery, interfejs używa ich nazw. Można wpisać własny numer dla bieżącej strony.
+- Numeracja i pozycja są zapisywane w metadanych książki.
+
+Powiększenie i przesuwanie:
+
+- Plus/minus zmieniają powiększenie krokami około 1,12×, w granicach 0,85×–4×. Klawisz 0 wraca do widoku bazowego.
+- Dwukrotne tapnięcie tekstu powiększa stronę w miejscu dotknięcia albo wraca do widoku dopasowanego. Zmiana odbywa się płynnie i zachowuje punkt pod palcem.
+- Gest pinch zoomuje i przesuwa stronę jednocześnie. Przy powiększeniu większym od widoku bazowego przeciąganie przesuwa obraz. Kółko myszy/trackpada przesuwa powiększoną stronę.
+- Ctrl/Command + kółko/pinch zoomuje. Kółko bez klawisza modyfikującego przewraca strony, gdy widok nie jest powiększony.
+- W trybie dwustronicowym dwuklik/tap dwukrotny przybliża stronę pod kursorem. Na etapie powiększenia strona przechodzi do bardziej płaskiego kąta, aby tekst nie był tak silnie skrócony perspektywą.
+- Interfejs nie przewija PDF-a jako jednej długiej pionowej kolumny. Czytanie odbywa się przez strony, rozkładówki, skok do numeru i miniatury.
+
+Jakość i ładowanie stron:
+
+- Strony obok bieżącej są przygotowywane z wyprzedzeniem. Renderowanie przechodzi przez kolejkę, zwykle jedno duże płótno naraz; ciężkie skany mogą użyć dwóch ścieżek równolegle. Na pierwszym ekranie mogą przez moment pojawić się placeholdery, zanim gotowe tekstury trafią na kartki.
+- Rozdzielczość obrazu strony jest dostosowywana do wielkości na ekranie, DPR i możliwości tekstury GPU; przy zbliżeniu strona może być wyrenderowana ponownie w większej rozdzielczości.
+- PDF.js ma wyłączone automatyczne pobieranie dalszych danych dokumentu, włączone renderowanie adnotacji PDF i używa osobnego workera. Plik PDF jest przetwarzany lokalnie.
+- Przy zmianie monitora/rozdzielczości, zmianie rozmiaru okna i odzyskaniu kontekstu WebGL czytnik aktualizuje dopasowanie i odtwarza tekstury.
+
+
+6. Przewracanie stron i poruszanie się po książce
+-------------------------------------------------
+
+Przewracanie jest modelowane jako ruch kartki w trójwymiarowej książce. Kartka unosi się, zawija i opada na przeciwną stronę; aplikacja uwzględnia jej fizyczne właściwości wynikające z papieru. Szybka nawigacja po wielu stronach może przenosić kartki pojedynczo albo jako blok, zależnie od odległości skoku.
+
+Do zmiany strony można użyć:
+
+- przycisków poprzednia/następna w pasku;
+- strzałek lewo/prawo, PageUp/PageDown lub spacji;
+- kliknięcia strony myszy: kliknięcie prawej kartki idzie naprzód, lewej wraca;
+- dotknięcia zewnętrznej części ekranu; im większe powiększenie, tym większy udział ekranu przypisany do skoku;
+- poziomego przesunięcia palcem/trackpadem w poprzek strony;
+- złapania zewnętrznej krawędzi albo narożnika i przeciągnięcia przez grzbiet;
+- krótkiego tapnięcia już uniesionej krawędzi, aby puścić kartkę w zwykły obrót;
+- selektora numeru, zakładki, wyniku wyszukiwania, wpisu spisu treści i miniatury strony.
+
+Gdy przeciągana kartka zostanie puszczona po dostatecznym przesunięciu lub z odpowiednim rozpędem, kończy przewrót. Gdy puszczenie nastąpi za wcześnie, kartka wraca na swoje miejsce. Palec może zatrzymać kartkę w locie; można wtedy pozwolić jej opaść albo popchnąć ją dalej. Gest w kierunku, w którym kartka już leci, może dołączyć kolejne przewrócenie. Przy samym brzegu kursora krawędź strony delikatnie unosi się przed kliknięciem, dając sygnał, że można ją chwycić.
+
+Kliknięcie numeru strony, spisu, zakładki albo wyniku wyszukiwania zachowuje wcześniejsze miejsce czytania. Wtedy w trayu pojawia się przycisk powrotu do strony, na której użytkownik był przed skokiem; R również wraca do poprzedniego miejsca. Jeśli użytkownik zacznie czytać dalej przez kilka stron od nowego miejsca, nowa pozycja staje się bieżącym miejscem czytania.
+
+Na początku i końcu dokumentu strzałki są dezaktywowane, a próba przewrotu wyświetla krótki toast „Front cover” albo „The end”. Książka zachowuje ostatni rozkład stron; po ponownym otwarciu animuje się do zapamiętanego miejsca. Jeżeli karta została obrócona ręcznie i włączone jest zużywanie papieru, Folio zapamiętuje, które kartki były dotykane.
+
+Na urządzeniach z rysikiem przy aktywnym narzędziu aplikacja rozpoznaje pointer typu pen, nacisk i — jeśli przeglądarka przekazuje tę informację — nachylenie. Późniejsze dotknięcia szeroką powierzchnią są traktowane jak dłoń, aby ograniczyć przypadkowe przewrócenie/rysowanie. Obowiązuje krótkie okno ignorowania dłoni po podniesieniu rysika.
+
+
+7. Zakładki, spis treści, miniatury, wyszukiwanie i kopiowanie
+-------------------------------------------------------------
+
+Zakładki:
+
+- Przycisk z flagą na pasku dodaje zakładkę do bieżącego miejsca; ponowne użycie usuwa ją. Przycisk odzwierciedla stan przez `aria-pressed`.
+- Zakładki są wizualnymi małymi flagami wystającymi z bloku kartek, podążającymi za stroną także podczas przewracania.
+- Tapnięcie flagi najpierw ją podnosi i pokazuje etykietę z numerem/nazwą. Drugi tap albo kliknięcie etykiety dopiero przechodzi do zakładki. Rozwiązanie ogranicza przypadkowe opuszczenie bieżącej strony.
+- W panelu notatek można nadać zakładce własną nazwę. Domyślna nazwa wynika z rozdziału lub etykiety strony.
+- Zakładki widać na selektorze strony, w szczegółach książki i w karcie notatek.
+
+Spis treści i strony:
+
+- Jeśli PDF ma strukturę outline, jego pozycje są pokazywane w panelu książki oraz w szczegółach. Poziomy zagłębienia mają różne wcięcia, a aktywna pozycja jest wyróżniona.
+- Karta Pages tworzy miniatury stron na żądanie, gdy wchodzą w obszar widoku. Strony, które użytkownik już czytał, otrzymują miniaturę w tle; pozostałe miniatury są generowane przy przeglądaniu listy.
+- Kliknięcie strony z miniatury prowadzi do niej. Aktualnie widoczna strona jest oznaczona, a miniatury zakładek mają flagę.
+- Liczba wyświetlanych pozycji outline jest ograniczona do 400. Miniatury używają pamięci podręcznej przeglądarki.
+
+Wyszukiwanie tekstu:
+
+- Na półce ikona lupy otwiera listę książek z filtrem tytułu i autora; nie wyszukuje pełnego tekstu we wszystkich PDF-ach.
+- W czytniku ikona lupy wyszukuje tekst w bieżącym PDF-ie. Wyniki są pokazywane w kontekście sąsiednich słów, z nazwą strony. Lista ładuje po 120 wyników; wcześniejsze partie można dociągnąć przy przewijaniu.
+- Bieżące trafienie jest wyraźniej zaznaczone na kartce, a pasek nad książką pozwala przechodzić do poprzedniego/następnego trafienia i zamknąć wyszukiwanie.
+- Wpisanie zapytania uruchamia indeksowanie tekstu w tle. Podczas jego trwania panel pokazuje postęp. Nowo odczytany tekst może uzupełnić wyniki bez wpisywania zapytania ponownie.
+- Escape zamyka kolejno aktywny popover/panel/wyszukiwanie, zależnie od tego, co jest aktualnie otwarte. Ctrl/Command+G przechodzi do kolejnego wyniku, z Shift do poprzedniego.
+- Na skanie, który zawiera wyłącznie obrazy i nie ma warstwy tekstowej, panel wyświetla komunikat, że nie ma tekstu do wyszukania. W kodzie nie ma OCR ani mechanizmu jego uruchamiania.
+
+Zaznaczanie słów i schowek:
+
+- Przytrzymanie słowa przez około 420 ms zaznacza je i pokazuje mały popover obok tekstu. Przeciągnięcie przedłuża lub skraca zaznaczenie.
+- Możliwe akcje to skopiowanie zaznaczenia, wyszukanie go w tym samym dokumencie oraz naniesienie zakreślacza żółtego lub różowego.
+- Zaznaczenie jest budowane z pozycji znaków dostarczonych przez PDF.js, dlatego działa na stronie tekstowej PDF-u, a nie na czystym obrazie skanu.
+- Kopiowanie używa schowka systemowego; w razie odmowy lub braku uprawnień użytkownik otrzymuje komunikat „Could not copy”.
+- W Notatkach można skopiować podświetlone słowa w kolejności stron jako listę z numerami stron. Ślady odręcznego rysunku są pokazywane jako mały wycinek kartki.
+
+
+8. Pisanie, zakreślanie, gumka i historia zmian
+-----------------------------------------------
+
+Pasek pod książką zawiera pięć narzędzi: Pen, Pencil, żółty marker, różowy marker i Eraser. Tapnięcie wybiera narzędzie lub odkłada je. Przytrzymanie przycisku narzędzia przez około 420 ms otwiera jego ustawienia; prawy klik myszy również otwiera ustawienia.
+
+Pen:
+
+- Pięć kolorów: Blue-black, Black, Red, Blue i Green.
+- Można zmienić grubość, czułość na nacisk i wygładzanie/„steadiness”.
+- Z rysikiem nacisk wpływa na szerokość; aplikacja pobiera próbki sklejone przez przeglądarkę oraz predykowane punkty, aby kreska wyglądała płynniej.
+
+Pencil:
+
+- Kolory Graphite, Red i Blue.
+- Cztery twardości grafitu: 2H, HB, 2B i 4B. Wpływają na jasność, grubość i ziarnistość.
+- Ustawienia obejmują rozmiar kreski, czułość nacisku i stabilizację. Jeżeli urządzenie podaje nachylenie, płasko trzymany ołówek może zostawić szerszy cień grafitu.
+
+Zakreślacze:
+
+- Przyciskami startowymi są Yellow i Pink, ale każdy marker może być ustawiony na Yellow, Pink, Green, Blue, Orange lub Violet.
+- Można zmienić rozmiar i intensywność, końcówkę Chisel albo Round, czułość nacisku oraz wygładzanie.
+- Domyślnie działa „Keep to the lines of text”: postawiony na rozpoznanej linii tekstu marker podąża za słowami i zakreśla je po linii. Przełącznik wyłącza to zachowanie i umożliwia wolne rysowanie.
+- Marker da się uruchomić również przez zaznaczenie słów z menu kontekstowego; wtedy ślad dokładnie pokrywa wykryte słowa.
+
+Eraser usuwa ślad pod kursorem/palcem. Ma ustawienie rozmiaru. Undo i Redo w trayu działają na operacjach atramentu; są dezaktywowane, kiedy nie ma odpowiedniego kroku historii. Obsługiwane skróty to Ctrl/Command+Z (undo), Ctrl/Command+Shift+Z lub Ctrl/Command+Y (redo).
+
+Ślady są zapisywane w układzie względnym do strony, z kolorem, przezroczystością, tipem, szerokością, naciskiem i innymi danymi potrzebnymi do późniejszego odtworzenia. Zmiana ustawień narzędzia nie przerabia starych notatek. Każda strona ma własną warstwę notatek. Część rysunkowa jest renderowana na fakturze kartki, a zapisane ślady są odwzorowywane do nowych stron eksportowanego PDF-u.
+
+
+9. Czytelnicza lupka i automatyczne ukrywanie interfejsu
+--------------------------------------------------------
+
+Przycisk lupy w trayu przełącza Reading glass. Lupa jest rysowana nad sceną i śledzi kursor myszy; przy dotyku można ją chwycić i przeciągać palcem. Tapnięcie poza uchwytem może przenieść ją do nowego miejsca. Na ekranach o szerokości do 640 px przycisk lupy jest ukryty przez CSS, ale tryb można nadal przełączyć klawiszem M. Po wyjściu z książki lupa jest wyłączana.
+
+Pasek czytnika i tray chowają się po kilku sekundach spokoju. Użytkownik może przywrócić je tapnięciem środka strony lub górnej/dolnej krawędzi, ruchem myszy w pobliżu krawędzi, klawiszem albo przez krótkie tapnięcie miniatury aktywnego narzędzia. Gdy kursor znajduje się nad paskiem lub panel jest otwarty, interfejs pozostaje widoczny. Rozwiązanie ma zwiększyć obszar czytania bez zmniejszania samej książki.
+
+
+10. Papier, zużycie i wygląd pomieszczenia
+-----------------------------------------
+
+Papier można ustawić globalnie w Settings lub indywidualnie w szczegółach książki. Dostępne są typy:
+
+- Book wove — papier książkowy, kremowy, z delikatną fakturą włókien.
+- Bright — jaśniejszy, gładszy papier offsetowy.
+- Antique — grubszy, naturalny papier o wyraźnej fakturze.
+- Laid — papier czerpany z widocznymi liniami sita i postrzępioną krawędzią.
+- Bible — bardzo cienki, elastyczny papier, przez który więcej prześwituje; ma złocone krawędzie.
+- Newsprint — szarawy papier gazetowy z włóknami i drobnymi plamkami.
+- Coated — gładki, powlekany papier o regulowanym połysku.
+
+Dla każdego typu dostępne są suwaki Weight (20–300 g/m²), Tooth (faktura), Sheen (połysk), Shade (odcień), Age (wiek) i Wear (zużycie). Nie są to tylko kolory CSS. Parametry wpływają na fakturę kartek, grubość bloku, elastyczność podczas przewracania, prześwitywanie tekstu, wygląd krawędzi i postarzenie.
+
+Przycisk resetu przywraca ustawienia domyślne typu papieru. Przesuwając suwak, można zobaczyć zmianę na otwartej książce na bieżąco; po zatwierdzeniu ustawienia są zapisywane. Zmiana typu podmienia również typowe parametry danego papieru, pozostawiając wiek i zużycie. Ustawienia indywidualne są opcjonalne: książka bez własnego papieru dziedziczy papier całej biblioteki.
+
+Przełącznik „Books wear as you read them” zwiększa zużycie tych stron, które faktycznie zostały przewrócone ręcznie. Efekt rośnie wraz z liczbą przewróconych kartek; nie trzeba osobno zmieniać ustawień każdej książki. Jest to ustawienie wizualne i materiałowe, nie zmienia treści PDF.
+
+Ściana/pomieszczenie:
+
+- Plaster — jasna, ciepła ściana.
+- Black — czarne tło z jaśniejszym tekstem interfejsu.
+- The colour of the book — kolor aktualnie wybranej książki; zmienia się razem z wyborem książki.
+- Deska półki: None, Painted, Oak albo Glass. Oak ma teksturę drewna, Glass jest półprzezroczyste z metalowymi wspornikami, Painted zmienia się w zależności od ciemnego/jasnego tła.
+
+Oświetlenie:
+
+1. Candle — świeca z ograniczonym czasem palenia, regulowaną jasnością, ciepłem i migotaniem.
+2. Oil lamp — lampa olejowa; jasność/Wick, ciepło i migotanie.
+3. Banker’s lamp — lampka biurkowa z regulowaną jasnością i ciepłem.
+4. Fireside — światło z kominka z regulacją jasności, ciepła i żywotności płomieni.
+5. Sunny window — światło słoneczne z godziną dnia oraz regulacją jasności i Breeze.
+6. Rainy window — światło deszczowego okna z temperaturą barwową, jasnością i regulacją Rain.
+
+Jedna lampa pokojowa może świecić na raz; przełączenie na inną wygasza poprzednią. Świeca jest dodatkowym światłem, może świecić równocześnie z lampą pokojową i stoi po przeciwnej stronie, jeśli trzeba. Pozycję każdego światła można ustawić po lewej lub prawej stronie książki. Światło przemieszcza się między półką i czytnikiem, gdy książka jest otwierana/zamykana, oraz zmienia barwę tła i stron.
+
+Czas świecy można wybrać spośród 10, 15, 25 i 45 minut. Można dodać pięć minut przyciskiem +5. UI wyświetla pozostały czas. Po wypaleniu świecy toast podaje czas sesji i liczbę przewróconych stron; ręczne zgaszenie też pokazuje podsumowanie. Czas świecy biegnie także wtedy, gdy karta aplikacji jest w tle. Trwałe ustawienia lamp pokojowych i ich parametry są zachowywane między sesjami.
+
+Gdy żadne źródło światła nie jest włączone, suwak Daylight reguluje ilość światła dziennego. Opcja Dark pages przełącza kartki na ciemniejsze z jasnym tekstem, gdy czytelnik korzysta z oświetlenia. Zmiany są animowane, a nie wykonywane skokowo.
+
+
+11. Panele: All books, Contents, Details, Shelf i Settings
+---------------------------------------------------------
+
+All books:
+
+- Lista jest ułożona według aktualnego sortowania. Każdy wiersz pokazuje miniaturę grzbietu, tytuł, autora i — jeśli książka ma postęp — pierścień postępu z procentem.
+- Bieżąca książka jest oznaczona i przewijana w okolice środka panelu.
+- Pole wyszukiwania filtruje tytuły i autorów. Enter otwiera pierwszy pasujący wiersz.
+- „Tick several” przełącza wybór wielu pozycji. Pole wyszukiwania znika w trybie zaznaczania; „Tick all” zaznacza wszystkie aktualnie widoczne po filtrowaniu książki. Ikona kosza pokazuje liczbę zaznaczonych dokumentów i wymaga potwierdzenia przed usunięciem.
+- Kliknięcie książki na półce ustawia ją przodem do użytkownika, a z otwartej książki prowadzi do wskazanego dokumentu.
+
+Panel aktualnej książki w czytniku:
+
+- Contents pokazuje outline PDF-u, jeśli istnieje.
+- Pages pokazuje miniatury wszystkich stron wewnętrznych i pozwala skoczyć do wybranej.
+- Your notes łączy zakładki i adnotacje według kolejności stron. Podświetlone słowa można skopiować jako listę, a wpisy przenoszą do odpowiedniej strony.
+- Przycisk z ikoną półki otwiera listę wszystkich książek.
+- Pole wyszukiwania zastępuje zwykłą zawartość panelu listą trafień.
+
+Details / About this book:
+
+- Na karcie czytelniczej widać okładkę, tytuł, autora, postęp, ostatnią stronę, zakładki, notatki i outline. Z poziomu strony lub bookmarka można przejść bezpośrednio do strony PDF.
+- W karcie „The book itself” edytuje się tytuł, autora, półkę i sekcję, kolor i materiał oprawy, wygląd okładki/grzbietu i papier.
+- Widać też nazwę źródłowego pliku, jego rozmiar i liczbę stron.
+- „Export the PDF with its marks” zapisuje kopię PDF-u z adnotacjami. Usunięcie książki wymaga potwierdzenia.
+
+Ustawienia półki:
+
+- Edycja nazwy półki.
+- Edycja nazw sekcji. Pusta nazwa usuwa nazwę sekcji, pozostawiając książki na tej półce.
+- Lista książek z checkboxami dodającymi/odbierającymi przypisanie do półki.
+- Usunięcie półki z potwierdzeniem; jej książki zostają w bibliotece.
+- Rząd książek nieprzypisanych do półki pozwala utworzyć nową półkę i przenieść się do jej ustawień.
+
+Settings:
+
+- Zakładka Settings: globalny papier, zużywanie książki podczas czytania, typ oprawy dla nowych książek, szacowane użycie pamięci, zapis kopii zapasowej i przywracanie kopii.
+- Zakładka How to zawiera rysunki gestów i skróty klawiaturowe.
+- Jeśli dane przeglądarki nie są oznaczone jako trwałe, pojawia się informacja o dodaniu aplikacji do ekranu głównego.
+
+Popovery i komunikaty:
+
+- Add, Arrange, Light, Go to a page i Tool settings są wysuwane przy przycisku, który je otworzył. Otwarcie nowego zamyka poprzedni; Escape zamyka aktywne menu.
+- Wysyłanie, import, eksport, backup, błędy i koniec dokumentu pokazują krótkie toasty u dołu ekranu. Niektóre zawierają pasek postępu lub akcję Save.
+- Przy flagach istnieje mała etykieta prowadząca do zapisanej strony. Przy zaznaczonym tekście istnieje menu copy/highlight/search.
+- Podczas przeciągania pliku lub folderu na stronę pojawia się ekranowy obszar z plusem.
+
+
+12. Kopie zapasowe i eksport
+---------------------------
+
+Eksport książki z karty Details tworzy nowy PDF z pierwotnymi stronami oraz zapisanymi śladami nałożonymi na właściwe strony. Oryginał pozostaje bez zmian. Na urządzeniu dotykowym, gdy przeglądarka obsługuje dzielenie się plikami, Folio może użyć systemowego arkusza udostępniania; w przeciwnym razie pobiera plik jako download. Jeśli przeglądarka odmówi pobrania bez gestu użytkownika, pokazuje toast z przyciskiem Save.
+
+Kopia całej biblioteki jest plikiem ZIP. Zawiera oryginalne PDF-y, wygenerowane okładki, metadane książek, własne półki, pozycje czytania, zakładki, nazwy zakładek, notatki oraz zachowane ustawienia Folio. Nazwy PDF-ów w ZIP-ie są budowane z autora/tytułu, a duplikaty dostają dopisek z numerem.
+
+Przywracanie nie usuwa książek już znajdujących się w bibliotece. Dodaje brakujące, a dla już znanych dokumentów scala brakujące zakładki, nazwy zakładek, pozycje i notatki na stronach, na których nie ma jeszcze lokalnych notatek. Ustawienia z kopii są stosowane tylko przy pustej bibliotece. Uszkodzony ZIP lub plik bez prawidłowego library.json daje komunikat, że to nie jest backup Folio. Podsumowanie podaje liczbę dodanych, połączonych lub brakujących plików.
+
+
+13. Skróty klawiaturowe i zachowania wąskiego ekranu
+----------------------------------------------------
+
+Skróty pokazane w zakładce How to:
+
+- ← / → — poprzednia/następna strona lub książka.
+- Enter albo spacja — otwarcie wybranej książki na półce.
+- Esc — zamknięcie aktualnego menu/panelu; w czytniku odkładanie narzędzia, zamknięcie zaznaczenia/wyszukiwania, powrót z zoomu lub zamknięcie książki, zależnie od stanu.
+- H — Highlighter (domyślnie yellow); P — Pen; G — Pencil; E — Eraser.
+- Ctrl/Command+F — wyszukiwanie; na półce filtr tytułów i autorów, w książce wyszukiwanie tekstu PDF.
+- Ctrl/Command+Z — Undo; z Shift — Redo. Ctrl/Command+Y także redo.
+- B — dodanie/usunięcie zakładki.
+- R — powrót do miejsca sprzed skoku do strony.
+- + / − / 0 — zoom in / zoom out / widok bazowy.
+- M — Reading glass.
+- L — światło; C jest dodatkowym skrótem otwierającym menu światła przy otwartej książce.
+- I — All books; D — details książki.
+- Ctrl/Command+O — wybór PDF-u.
+- Home/End — skok na początek/koniec dokumentu.
+- F3 i Ctrl/Command+G — następne/poprzednie wyniki wyszukiwania, z Shift w przeciwnym kierunku.
+
+Przy szerokości do 640 px CSS ukrywa przyciski Previous, Next i Reading glass w dolnym trayu. Pozostaje selektor numeru strony i narzędzia pisania, a nawigacja strony nadal działa tapnięciem, gestem i klawiaturą. Na tej szerokości tytuł nie jest pokazywany w pasku czytnika, żeby nie zabierać miejsca. Układ narzędzi dopasowuje szerokość przycisków także wtedy, gdy widoczny jest przycisk powrotu do poprzedniego miejsca lub Redo.
+
+
+14. Instalacja, offline i obsługa błędów
+---------------------------------------
+
+Repozytorium zawiera manifest PWA, ikony, service worker oraz obsługę pliku PDF. Service worker precache’uje HTML, CSS, JS, fonty, tekstury, PDF.js i Three.js; potem działa cache-first dla zasobów tego samego originu. Po aktywacji nowa wersja usuwa starsze cache Folio. Karta może być używana offline po pobraniu zasobów. Manifest pozwala dodać aplikację do ekranu głównego i zawiera deklarację obsługi PDF-ów jako plików w zgodnych przeglądarkach.
+
+Jeśli przeglądarka nie obsługuje IndexedDB, WebGL, Web Share lub folder input, dostępność części funkcji zależy od jej API. Sam viewer wymaga WebGL dla realistycznej półki i książki. Aplikacja obsługuje utratę i odzyskanie kontekstu GPU, ale w kodzie nie ma alternatywnego renderera 2D dla sceny.
+
+Ograniczenia z analizy kodu:
+
+- Brak OCR. Skan bez tekstu da się oglądać i oznaczać rysunkiem, ale jego tekst nie będzie wyszukiwalny ani możliwy do zaznaczenia jako słowa.
+- Brak funkcji zmiany zawartości PDF, usuwania stron, łączenia dokumentów, rotacji stron, wypełniania formularzy, podpisu cyfrowego, redakcji, drukowania i synchronizacji w chmurze. Widoczny zakres to czytanie, własne ślady, zakładki, organizacja biblioteki, styl książki i eksport PDF-u z adnotacjami.
+- Kod nie zawiera własnego okna podawania hasła do chronionego PDF-u. Nieczytelny lub wymagający hasła PDF powinien trafić do listy plików, których nie udało się dodać.
+- Nie testowano dokumentów bardzo dużych, nietypowo obróconych, formularzy/odnośników PDF, plików uszkodzonych ani chronionych hasłem. Zachowanie dla tych dokumentów może zależeć od PDF.js i jakości samego pliku.
+- Nie wszystkie kombinacje światła, papieru, półek i narzędzi były przeklikiwane w czasie próby. Opis tych opcji wynika bezpośrednio z elementów UI, wartości konfiguracyjnych i logiki implementacji.
+
+
+15. Budowa kodu źródłowego
+-------------------------
+
+To statyczna aplikacja JavaScript bez backendu aplikacyjnego. `index.html` zawiera całą strukturę interfejsu, `css/app.css` definiuje wygląd i responsywność, a `js/main.js` uruchamia scenę Three.js, UI, magazyn i wejście użytkownika. Import map przypina nazwę `three` do lokalnego pliku modułu Three.js. PDF.js i pdf-lib są także dołączone lokalnie w `vendor/`.
+
+Główne obszary odpowiedzialności modułów:
+
+- `main.js` — inicjalizacja, renderer, scena, routing zdarzeń, biblioteka, półki, przechowywanie preferencji i cykl renderowania.
+- `shelf.js`, `arrange.js`, `shelfdeco.js`, `titles.js`, `book3d.js`, `bookmats.js`, `binding.js`, `stamping.js` — układ książek, modele i materiały, regał, tabliczki sekcji, oprawy i nadruk.
+- `reader.js`, `reader-fit.js`, `reader-view.js`, `pages.js`, `thumbs.js`, `turning.js`, `gestures.js`, `openbook.js`, `leaf.js`, `block.js`, `airleaf.js`, `bend.js` — pozycja książki na ekranie, układ stron, tekstury, miniatury, kartki, gesty i animacja przewracania.
+- `pdfdoc.js`, `library.js`, `leaves.js`, `text.js`, `words.js` — odczyt PDF, import/eksport, mapowanie stron na kartki, wykrywanie okładek, ekstrakcja tekstu i wyszukiwanie.
+- `ink.js`, `markers.js`, `years.js`, `pagestore.js`, `textstore.js` — narzędzia rysowania, zakładki, notatki, zużycie materiału i pamięć podręczna stron/tekstu.
+- `ui.js`, `ui-shelf.js`, `ui-room.js`, `ui-ink.js`, `ui-panel.js`, `ui-book.js`, `ui-common.js`, `ui-pictures.js`, `icons.js` — obsługa elementów interfejsu i dynamicznych paneli.
+- `lighting.js`, `lights.js`, `roomlight.js`, `lightfield.js`, `beams.js`, `lampshow.js`, `palette.js`, `room.js`, `stage.js`, `textures.js`, `papermaps.js`, `paper.js`, `loupe.js` — światło, kolor pomieszczenia, deska, papier i lupa.
+- `store.js`, `backup.js`, `zip.js` — IndexedDB, kopie ZIP i scalanie przywracanych bibliotek.
+- `sw.js` i `manifest.webmanifest` — praca offline, cache aplikacji i instalacja PWA.
+
+
+16. Skrót najważniejszych wniosków
+---------------------------------
+
+Folio ma trzy współpracujące warstwy funkcjonalne:
+
+1. Bibliotekę dokumentów — lokalne importowanie PDF-ów, filtrowanie, grupowanie, sortowanie, własne półki i sekcje, trwałe miejsce czytania oraz backup.
+2. Fizyczną półkę i książkę — modele 3D, okładki i grzbiety, oprawy, papier, światło, gesty półki oraz ruch kartek.
+3. Czytnik — automatyczny układ jednej/dwóch stron, skoki do stron, zoom, wyszukiwanie tekstu, zakładki, miniatury, notatki, odręczne narzędzia oraz eksport PDF-u z notatkami.
+
+Najważniejsza odpowiedź w temacie „jak wyświetlane są PDF-y”: PDF nie jest prezentowany jako zwykłe płótno w standardowym viewerze. Strony są renderowane przez PDF.js i nakładane na kartki modelu książki 3D. Na szerokim ekranie czytnik układa stronę w rozkładówkę; w pionowym, wąskim widoku automatycznie pokazuje pojedynczą stronę, z możliwością oddalenia do dwóch stron. Zmiany strony mają animację fizycznie zaginanej kartki. Użytkownik może przeglądać stronę selektorem, outline, miniaturami, zakładkami, wyszukiwaniem, tapnięciem, strzałkami, swipe’em lub chwytając róg kartki.
+
+Najważniejsza odpowiedź w temacie półek: to nie jest lista plików z okładkami. Aplikacja odwzorowuje bibliotekę na trójwymiarowe książki, pozwala przestawiać książki fizycznym przeciąganiem, grupować je w sekcje i w pionowy regał własnych półek, zmieniać kolor/typ oprawy i papier, a wybrany plik otwierać animacją z półki do czytelnika.
+
+Folio jest projektem do lokalnego czytania i organizacji własnych PDF-ów. Nie ma OCR ani zaawansowanego edytora PDF. Notatki i zakładki są nakładane na PDF i mogą zostać wyeksportowane, natomiast same strony dokumentu pozostają treścią oryginalną.
+
